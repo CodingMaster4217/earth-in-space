@@ -1,0 +1,205 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #01030a;
+  color: #eef4ff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 42%, #07142e 0%, #01030a 62%);
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+
+#scene.dragging {
+  cursor: grabbing;
+}
+
+.panel {
+  position: fixed;
+  z-index: 2;
+  padding: 12px 14px;
+  border: 1px solid rgba(148, 190, 255, 0.18);
+  border-radius: 14px;
+  background: rgba(3, 10, 24, 0.52);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  user-select: none;
+}
+
+.title-panel {
+  top: 18px;
+  left: 18px;
+  max-width: min(340px, calc(100vw - 36px));
+  pointer-events: none;
+}
+
+.title-panel h1 {
+  margin: 0;
+  font-size: clamp(24px, 4vw, 38px);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-weight: 700;
+}
+
+.title-panel p {
+  margin: 7px 0 0;
+  color: rgba(220, 235, 255, 0.78);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.controls-panel {
+  top: 18px;
+  right: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 14px;
+}
+
+.controls-panel label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.controls-panel input {
+  accent-color: #5ea8ff;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.controls-panel button {
+  margin-top: 2px;
+  padding: 7px 10px;
+  border: 1px solid rgba(148, 190, 255, 0.28);
+  border-radius: 9px;
+  background: rgba(64, 132, 255, 0.16);
+  color: #eef4ff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.controls-panel button:hover {
+  background: rgba(64, 132, 255, 0.28);
+}
+
+.hint-panel {
+  left: 18px;
+  bottom: 18px;
+  color: rgba(220, 235, 255, 0.78);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.status-panel {
+  right: 18px;
+  bottom: 18px;
+  text-align: right;
+  font-size: 13px;
+  line-height: 1.55;
+  color: rgba(220, 235, 255, 0.82);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+#utc-clock {
+  color: #ffffff;
+  font-weight: 650;
+}
+
+#loading {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  background: #01030a;
+  transition: opacity 700ms ease;
+}
+
+#loading.done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.loading-card {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  color: rgba(220, 235, 255, 0.85);
+}
+
+.loading-card p {
+  margin: 0;
+  letter-spacing: 0.02em;
+}
+
+.spinner {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 2px solid rgba(94, 168, 255, 0.18);
+  border-top-color: #7db8ff;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 640px) {
+  .title-panel {
+    top: 12px;
+    left: 12px;
+    padding: 10px 12px;
+  }
+
+  .title-panel p {
+    display: none;
+  }
+
+  .controls-panel {
+    top: 12px;
+    right: 12px;
+    padding: 10px 12px;
+  }
+
+  .hint-panel {
+    left: 12px;
+    bottom: 12px;
+  }
+
+  .status-panel {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+}

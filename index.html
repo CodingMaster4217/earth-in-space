@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="description" content="A rotatable 3D Earth in space with a real-time day/night terminator, night lights, clouds and atmosphere." />
+    <title>Earth in Space</title>
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Interactive 3D Earth. Drag to rotate, scroll or pinch to zoom."></canvas>
+
+    <header class="panel title-panel">
+      <h1>Earth in Space</h1>
+      <p>The sunlit side matches the real Earth right now.</p>
+    </header>
+
+    <div class="panel controls-panel" aria-label="Layers">
+      <label><input type="checkbox" id="toggle-clouds" checked /> Clouds</label>
+      <label><input type="checkbox" id="toggle-atmosphere" checked /> Atmosphere</label>
+      <button type="button" id="reset-view">Reset view</button>
+    </div>
+
+    <div class="panel hint-panel">Drag to rotate · Scroll or pinch to zoom</div>
+
+    <div class="panel status-panel" aria-live="off">
+      <div id="utc-clock">--:--:-- UTC</div>
+      <div id="subsolar">Sun overhead: —</div>
+    </div>
+
+    <div id="loading" role="status">
+      <div class="loading-card">
+        <div class="spinner" aria-hidden="true"></div>
+        <p>Loading Earth…</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
