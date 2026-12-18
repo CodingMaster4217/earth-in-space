@@ -1,9 +1,6 @@
-# Earth in Space
+# Planets in Space
 
-A rotatable 3D Earth in space — realistic textures, starfield, atmosphere
-glow, a drifting cloud layer, and a **real-time day/night terminator**: the
-sunlit half of the globe matches the actual Earth at the current time, with
-city lights on the night side.
+A rotatable 3D Earth in space — with the Moon and every planet one tap away. Earth stays the focus: a **real-time day/night terminator** matching the actual current time, city lights on the night side, country borders with hover highlight and info cards, and the Moon orbiting at its real current phase. Switch to Mercury through Neptune (Saturn gets its rings) for a quick tour; sizes and distances are not to scale so each surface fills the view.
 
 Idea 14 from the "Video game ideas" doc.
 
@@ -73,3 +70,8 @@ Country borders and population are from [Natural Earth](https://www.naturalearth
 (geometry simplified to keep the file small).
 
 Built with [Three.js](https://threejs.org/) (MIT) + TypeScript + Vite.
+
+- Planet and Moon textures: [Solar System Scope](https://www.solarsystemscope.com/textures/)
+  (CC BY 4.0), resized and recompressed. Venus uses its cloud-top texture,
+  which is what a visitor actually sees; Saturn's rings use their
+  ring-alpha strip texture.

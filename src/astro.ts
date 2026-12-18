@@ -100,3 +100,38 @@ export function formatLatLon({ lat, lon }: LatLon): string {
   const lonText = `${Math.abs(lon).toFixed(1)}°${lon >= 0 ? 'E' : 'W'}`;
   return `${latText}, ${lonText}`;
 }
+
+export interface MoonPhase {
+  /** Days since the last new moon. */
+  ageDays: number;
+  /** Fraction of the disc lit, 0 (new) to 1 (full). */
+  illumination: number;
+  name: string;
+  /** Elongation from the Sun in radians: 0 at new moon, PI at full moon. */
+  elongation: number;
+}
+
+const SYNODIC_MONTH = 29.53058867;
+/** A known new moon: 6 January 2000, 18:14 UTC. */
+const NEW_MOON_EPOCH = Date.UTC(2000, 0, 6, 18, 14);
+
+const PHASE_NAMES = [
+  'New moon',
+  'Waxing crescent',
+  'First quarter',
+  'Waxing gibbous',
+  'Full moon',
+  'Waning gibbous',
+  'Last quarter',
+  'Waning crescent',
+];
+
+/** Approximate lunar phase from the synodic month — good to about a day. */
+export function moonPhase(date: Date): MoonPhase {
+  const days = (date.getTime() - NEW_MOON_EPOCH) / 86_400_000;
+  const ageDays = ((days % SYNODIC_MONTH) + SYNODIC_MONTH) % SYNODIC_MONTH;
+  const elongation = (ageDays / SYNODIC_MONTH) * Math.PI * 2;
+  const illumination = (1 - Math.cos(elongation)) / 2;
+  const index = Math.round((ageDays / SYNODIC_MONTH) * 8) % 8;
+  return { ageDays, illumination, name: PHASE_NAMES[index], elongation };
+}

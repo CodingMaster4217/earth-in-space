@@ -5,6 +5,7 @@ import {
   formatLatLon,
   latLonToVec3,
   normalizeLon,
+  moonPhase,
   subsolarPoint,
   sunDirection,
   vec3ToLatLon,
@@ -17,6 +18,7 @@ import {
   type Country,
   type PreparedCountry,
 } from './countries';
+import { BODIES, bodyById, type BodyId } from './planets';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
 const loading = document.querySelector<HTMLDivElement>('#loading');
@@ -37,6 +39,11 @@ const infoPopulationRow =
 const infoPopulation = document.querySelector<HTMLElement>('#country-population');
 const infoContinent = document.querySelector<HTMLElement>('#country-continent');
 const resetButton = document.querySelector<HTMLButtonElement>('#reset-view');
+const taglineEl = document.querySelector<HTMLParagraphElement>('#body-tagline');
+const hintEl = document.querySelector<HTMLDivElement>('#hint');
+const planetBar = document.querySelector<HTMLElement>('#planet-bar');
+const planetPanel = document.querySelector<HTMLDivElement>('#planet-info');
+const moonLabel = document.querySelector<HTMLButtonElement>('#moon-label');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -88,10 +95,19 @@ const cloudTexture = loadTexture('textures/earth-clouds.jpg', false);
 // --- Earth ----------------------------------------------------------------
 const sunUniform = { value: new THREE.Vector3(1, 0, 0) };
 
-const earthMaterial = new THREE.ShaderMaterial({
+function makeBodyMaterial(
+  dayMap: THREE.Texture,
+  nightMap: THREE.Texture | null,
+  rimColor: string,
+  rimStrength: number,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
   uniforms: {
-    dayMap: { value: dayTexture },
-    nightMap: { value: nightTexture },
+    dayMap: { value: dayMap },
+    nightMap: { value: nightMap ?? dayMap },
+    hasNight: { value: nightMap ? 1 : 0 },
+    rimColor: { value: new THREE.Color(rimColor) },
+    rimStrength: { value: rimStrength },
     sunDirection: sunUniform,
   },
   vertexShader: /* glsl */ `
@@ -110,6 +126,9 @@ const earthMaterial = new THREE.ShaderMaterial({
   fragmentShader: /* glsl */ `
     uniform sampler2D dayMap;
     uniform sampler2D nightMap;
+    uniform float hasNight;
+    uniform vec3 rimColor;
+    uniform float rimStrength;
     uniform vec3 sunDirection;
 
     varying vec2 vUv;
@@ -134,30 +153,40 @@ const earthMaterial = new THREE.ShaderMaterial({
       float ocean = smoothstep(0.02, 0.16, dayColor.b - dayColor.r);
       vec3 reflected = reflect(-normalize(sunDirection), normal);
       float specular = pow(max(dot(reflected, viewDir), 0.0), 42.0) * ocean;
-      litDay += specular * vec3(0.55, 0.65, 0.8) * dayFactor;
+      litDay += specular * vec3(0.55, 0.65, 0.8) * dayFactor * hasNight;
 
-      // Night side: city lights over a barely visible surface.
-      vec3 litNight = nightColor * 1.55 + dayColor * vec3(0.015, 0.025, 0.05);
+      // Night side: Earth's city lights, or a barely visible surface elsewhere.
+      vec3 litNight = mix(
+        dayColor * 0.035,
+        nightColor * 1.55 + dayColor * vec3(0.015, 0.025, 0.05),
+        hasNight
+      );
 
       vec3 color = mix(litNight, litDay, dayFactor);
 
       // Warm twilight tint right at the terminator.
       float twilight = (1.0 - abs(dayFactor * 2.0 - 1.0));
-      color += vec3(0.30, 0.12, 0.03) * pow(twilight, 3.0) * 0.35;
+      color += vec3(0.30, 0.12, 0.03) * pow(twilight, 3.0) * 0.35 * mix(0.2, 1.0, hasNight);
 
       // Atmosphere rim on the globe itself, stronger on the day side.
       float fresnel = pow(1.0 - max(dot(normal, viewDir), 0.0), 3.0);
-      color += vec3(0.25, 0.5, 1.0) * fresnel * (0.10 + 0.55 * dayFactor);
+      color += rimColor * fresnel * (0.10 + 0.55 * dayFactor) * rimStrength;
 
       gl_FragColor = vec4(color, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }
   `,
-});
+  });
+}
 
+const earthMaterial = makeBodyMaterial(dayTexture, nightTexture, '#407fff', 1);
 const earth = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), earthMaterial);
-scene.add(earth);
+
+/** Everything that belongs to the Earth view only. */
+const earthGroup = new THREE.Group();
+earthGroup.add(earth);
+scene.add(earthGroup);
 
 // --- Clouds ---------------------------------------------------------------
 const cloudMaterial = new THREE.ShaderMaterial({
@@ -204,11 +233,11 @@ const cloudMaterial = new THREE.ShaderMaterial({
 });
 
 const clouds = new THREE.Mesh(new THREE.SphereGeometry(1.012, 96, 64), cloudMaterial);
-scene.add(clouds);
+earthGroup.add(clouds);
 
 // --- Atmosphere glow shell -------------------------------------------------
 const atmosphereMaterial = new THREE.ShaderMaterial({
-  uniforms: { sunDirection: sunUniform },
+  uniforms: { sunDirection: sunUniform, glowColor: { value: new THREE.Color('#387aff') } },
   transparent: true,
   depthWrite: false,
   side: THREE.BackSide,
@@ -226,6 +255,7 @@ const atmosphereMaterial = new THREE.ShaderMaterial({
   `,
   fragmentShader: /* glsl */ `
     uniform vec3 sunDirection;
+    uniform vec3 glowColor;
 
     varying vec3 vNormal;
     varying vec3 vWorldPosition;
@@ -238,7 +268,7 @@ const atmosphereMaterial = new THREE.ShaderMaterial({
       float rim = pow(clamp(0.72 + facing, 0.0, 1.0), 2.5)
         * (1.0 - smoothstep(-0.30, 0.0, facing)) * 1.5;
       float sunAmount = clamp(dot(normalize(vWorldPosition), normalize(sunDirection)) * 0.5 + 0.65, 0.12, 1.0);
-      vec3 color = vec3(0.22, 0.48, 1.0) * rim * sunAmount;
+      vec3 color = glowColor * rim * sunAmount;
       gl_FragColor = vec4(color, rim);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -268,7 +298,7 @@ const borderMaterial = new THREE.LineBasicMaterial({
 });
 const borders = new THREE.LineSegments(new THREE.BufferGeometry(), borderMaterial);
 borders.renderOrder = 2;
-scene.add(borders);
+earthGroup.add(borders);
 
 const highlightMaterial = new THREE.MeshBasicMaterial({
   color: 0xffc857,
@@ -280,7 +310,7 @@ const highlightMaterial = new THREE.MeshBasicMaterial({
 const highlight = new THREE.Mesh(new THREE.BufferGeometry(), highlightMaterial);
 highlight.renderOrder = 3;
 highlight.visible = false;
-scene.add(highlight);
+earthGroup.add(highlight);
 
 const highlightOutline = new THREE.LineSegments(
   new THREE.BufferGeometry(),
@@ -293,7 +323,7 @@ const highlightOutline = new THREE.LineSegments(
 );
 highlightOutline.renderOrder = 4;
 highlightOutline.visible = false;
-scene.add(highlightOutline);
+earthGroup.add(highlightOutline);
 
 /** Push [lon, lat] segment endpoints, subdividing long segments so the
  *  line hugs the sphere instead of cutting through it. */
@@ -491,7 +521,7 @@ let pointerClient: { x: number; y: number } | null = null;
 let pointerInside = false;
 
 function pickCountry(clientX: number, clientY: number): PreparedCountry | null {
-  if (!countries.length || !(bordersToggle?.checked ?? true)) return null;
+  if (currentBody !== 'earth' || !countries.length || !(bordersToggle?.checked ?? true)) return null;
   const ndc = new THREE.Vector2(
     (clientX / window.innerWidth) * 2 - 1,
     -(clientY / window.innerHeight) * 2 + 1,
@@ -508,9 +538,14 @@ function pickCountry(clientX: number, clientY: number): PreparedCountry | null {
 
 function refreshHover(): void {
   if (!pointerInside || !pointerClient || pointers.size > 0) return;
+  if (currentBody !== 'earth') {
+    canvas.style.cursor = '';
+    return;
+  }
   hoveredCountry = pickCountry(pointerClient.x, pointerClient.y);
   showCountry(hoveredCountry ?? pinnedCountry);
-  canvas.style.cursor = hoveredCountry ? 'pointer' : '';
+  canvas.style.cursor =
+    hoveredCountry || moonAt(pointerClient.x, pointerClient.y) ? 'pointer' : '';
 }
 
 // --- Starfield --------------------------------------------------------------
@@ -602,6 +637,233 @@ function makeSunSprite(): THREE.Sprite {
 const sunSprite = makeSunSprite();
 scene.add(sunSprite);
 
+
+// --- Other planets and the Moon ----------------------------------------------
+// Earth is the focus and the default. Other bodies load their texture lazily
+// on first visit; sizes are not to scale so each surface fills the view.
+let currentBody: BodyId = 'earth';
+const bodyGroups = new Map<BodyId, THREE.Group>();
+const bodyMeshes = new Map<BodyId, THREE.Mesh>();
+const planetTextureLoader = new THREE.TextureLoader();
+
+function loadPlanetTexture(file: string): THREE.Texture {
+  const texture = planetTextureLoader.load(
+    `${import.meta.env.BASE_URL}textures/planets/${file}`,
+  );
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return texture;
+}
+
+function makeSaturnRings(): THREE.Mesh {
+  const inner = 1.24;
+  const outer = 2.27;
+  const geometry = new THREE.RingGeometry(inner, outer, 128, 1);
+  // Remap UVs radially so the ring-alpha strip texture wraps the annulus.
+  const position = geometry.attributes.position;
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < position.count; i++) {
+    const radius = Math.hypot(position.getX(i), position.getY(i));
+    uv.setXY(i, (radius - inner) / (outer - inner), 0.5);
+  }
+  const rings = new THREE.Mesh(
+    geometry,
+    new THREE.MeshBasicMaterial({
+      map: loadPlanetTexture('saturn-ring.png'),
+      transparent: true,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  rings.rotation.x = -Math.PI / 2;
+  rings.renderOrder = 1;
+  return rings;
+}
+
+function ensureBody(id: BodyId): THREE.Group {
+  const existing = bodyGroups.get(id);
+  if (existing) return existing;
+  const info = bodyById(id);
+  const group = new THREE.Group();
+  group.rotation.z = THREE.MathUtils.degToRad(info.tilt);
+  const airless = id === 'mercury' || id === 'moon';
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 80, 56),
+    makeBodyMaterial(
+      loadPlanetTexture(info.texture!),
+      null,
+      info.color,
+      airless ? 0.06 : 0.55,
+    ),
+  );
+  group.add(mesh);
+  if (id === 'saturn') group.add(makeSaturnRings());
+  group.visible = false;
+  scene.add(group);
+  bodyGroups.set(id, group);
+  bodyMeshes.set(id, mesh);
+  return group;
+}
+
+// The Moon also orbits in the Earth view, at its real current phase
+// (distance compressed so it stays in frame; click it to visit).
+const moonCompanion = new THREE.Mesh(
+  new THREE.SphereGeometry(0.27, 48, 32),
+  makeBodyMaterial(loadPlanetTexture('moon.jpg'), null, '#cfd4da', 0.06),
+);
+earthGroup.add(moonCompanion);
+
+function updateMoonCompanion(now: Date): void {
+  const phase = moonPhase(now);
+  const sun = sunDirection(now);
+  const direction = new THREE.Vector3(sun.x, sun.y, sun.z)
+    .applyAxisAngle(new THREE.Vector3(0, 1, 0), phase.elongation);
+  direction.y += Math.sin(phase.elongation * 2) * 0.08;
+  direction.normalize();
+  moonCompanion.position.copy(direction.multiplyScalar(2.35));
+  moonCompanion.rotation.y += 0.0004;
+}
+
+function moonAt(clientX: number, clientY: number): boolean {
+  if (currentBody !== 'earth') return false;
+  const ndc = new THREE.Vector2(
+    (clientX / window.innerWidth) * 2 - 1,
+    -(clientY / window.innerHeight) * 2 + 1,
+  );
+  raycaster.setFromCamera(ndc, camera);
+  return (
+    raycaster.ray.distanceSqToPoint(moonCompanion.position) < 0.34 * 0.34 &&
+    raycaster.ray.direction.dot(
+      moonCompanion.position.clone().sub(camera.position),
+    ) > 0
+  );
+}
+
+function updateMoonLabel(): void {
+  if (!moonLabel) return;
+  if (currentBody !== 'earth') {
+    moonLabel.hidden = true;
+    return;
+  }
+  const toMoon = moonCompanion.position.clone().sub(camera.position);
+  const distance = toMoon.length();
+  const direction = toMoon.clone().normalize();
+  const closest = camera.position
+    .clone()
+    .add(direction.multiplyScalar(-camera.position.dot(direction)));
+  const occluded =
+    closest.length() < 1.04 && -camera.position.dot(toMoon.clone().normalize()) > 0
+      ? camera.position.length() < distance
+      : false;
+  const projected = moonCompanion.position.clone().project(camera);
+  const onScreen =
+    projected.z < 1 && Math.abs(projected.x) < 0.96 && Math.abs(projected.y) < 0.92;
+  moonLabel.hidden = occluded || !onScreen;
+  if (!moonLabel.hidden) {
+    moonLabel.style.left = `${((projected.x + 1) / 2) * window.innerWidth}px`;
+    moonLabel.style.top = `${((1 - projected.y) / 2) * window.innerHeight}px`;
+  }
+}
+
+// The glow shell suits rocky worlds with skies; gas giants keep just the rim.
+const NO_ATMOSPHERE: BodyId[] = [
+  'mercury', 'moon', 'jupiter', 'saturn', 'uranus', 'neptune',
+];
+
+/**
+ * Sun direction for a body view. Earth uses the real Sun; other planets get
+ * a fixed, mostly-lit presentation angle, and the Moon's angle is chosen so
+ * the lit fraction matches tonight's real phase.
+ */
+const bodySun = new THREE.Vector3(1, 0, 0);
+function setBodySun(id: BodyId): void {
+  if (id === 'moon') {
+    const phase = moonPhase(new Date());
+    const cameraDir = latLonToVec3(HOME.lat, HOME.lon, 1);
+    const phaseAngle = Math.PI - phase.elongation;
+    const waxing = phase.elongation <= Math.PI;
+    bodySun
+      .set(cameraDir.x, cameraDir.y, cameraDir.z)
+      .applyAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        waxing ? -phaseAngle : phaseAngle,
+      );
+  } else {
+    const fixed = latLonToVec3(16, HOME.lon + 62, 1);
+    bodySun.set(fixed.x, fixed.y, fixed.z);
+  }
+}
+
+function switchBody(id: BodyId): void {
+  currentBody = id;
+  const info = bodyById(id);
+  earthGroup.visible = id === 'earth';
+  for (const [bodyId, group] of bodyGroups) group.visible = bodyId === id;
+  if (id !== 'earth') ensureBody(id).visible = true;
+
+  atmosphere.visible =
+    (atmosphereToggle?.checked ?? true) && !NO_ATMOSPHERE.includes(id);
+  (atmosphereMaterial.uniforms.glowColor.value as THREE.Color).set(info.color);
+  if (cloudsToggle) cloudsToggle.disabled = id !== 'earth';
+  if (bordersToggle) bordersToggle.disabled = id !== 'earth';
+  if (taglineEl) taglineEl.textContent = info.tagline;
+  if (hintEl) {
+    hintEl.textContent =
+      id === 'earth'
+        ? 'Drag to rotate · Scroll or pinch to zoom · Hover or tap a country'
+        : 'Drag to rotate · Scroll or pinch to zoom';
+  }
+  if (id !== 'earth') showCountry(null);
+  else showCountry(pinnedCountry);
+
+  if (planetPanel) {
+    planetPanel.hidden = id === 'earth';
+    if (id !== 'earth') {
+      const set = (selector: string, text: string) => {
+        const el = planetPanel.querySelector(selector);
+        if (el) el.textContent = text;
+      };
+      set('#planet-name', info.name);
+      set('#planet-diameter', info.diameter);
+      set('#planet-day', info.dayLength);
+      set('#planet-year', info.yearLength);
+      set('#planet-moons', info.moons);
+      set('#planet-temp', info.temperature);
+    }
+  }
+
+  planetBar?.querySelectorAll('button').forEach((button) => {
+    button.classList.toggle('active', button.dataset.body === id);
+  });
+  if (id !== 'earth') {
+    view.lat = 14;
+    view.lon = HOME.lon;
+    setBodySun(id);
+  }
+  sunSprite.visible = id === 'earth';
+  targetRadius = homeRadius() * info.viewScale;
+  velocityLat = 0;
+  velocityLon = 0;
+  markInteraction();
+  updateStatus(new Date());
+}
+
+if (planetBar) {
+  for (const body of BODIES) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.body = body.id;
+    if (body.id === 'earth') button.className = 'earth-btn active';
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.background = body.color;
+    button.append(dot, document.createTextNode(body.name));
+    button.addEventListener('click', () => switchBody(body.id));
+    planetBar.append(button);
+  }
+}
+moonLabel?.addEventListener('click', () => switchBody('moon'));
+
 // --- Controls: drag with inertia, wheel / pinch zoom, idle auto-rotation ---
 const pointers = new Map<number, { x: number; y: number }>();
 let pinchDistance = 0;
@@ -675,6 +937,13 @@ function endPointer(event: PointerEvent): void {
     Math.hypot(event.clientX - tapStart.x, event.clientY - tapStart.y) < 7 &&
     performance.now() - tapStart.time < 500
   ) {
+    if (moonAt(event.clientX, event.clientY)) {
+      switchBody('moon');
+      tapStart = null;
+      pointers.delete(event.pointerId);
+      canvas.classList.remove('dragging');
+      return;
+    }
     pinnedCountry = pickCountry(event.clientX, event.clientY);
     hoveredCountry = pinnedCountry;
     showCountry(pinnedCountry);
@@ -727,7 +996,7 @@ window.addEventListener('keydown', (event) => {
 function resetView(): void {
   view.lat = HOME.lat;
   view.lon = HOME.lon;
-  targetRadius = homeRadius();
+  targetRadius = homeRadius() * bodyById(currentBody).viewScale;
   velocityLat = 0;
   velocityLon = 0;
   markInteraction();
@@ -738,7 +1007,8 @@ cloudsToggle?.addEventListener('change', () => {
   clouds.visible = cloudsToggle.checked;
 });
 atmosphereToggle?.addEventListener('change', () => {
-  atmosphere.visible = atmosphereToggle.checked;
+  atmosphere.visible =
+    atmosphereToggle.checked && !NO_ATMOSPHERE.includes(currentBody);
 });
 bordersToggle?.addEventListener('change', () => {
   borders.visible = bordersToggle.checked;
@@ -770,7 +1040,15 @@ function updateStatus(now: Date): void {
     clockEl.textContent = `${now.toISOString().slice(11, 19)} UTC`;
   }
   if (subsolarEl) {
-    subsolarEl.textContent = `Sun overhead: ${formatLatLon(subsolarPoint(now))}`;
+    if (currentBody === 'earth') {
+      subsolarEl.textContent = `Sun overhead: ${formatLatLon(subsolarPoint(now))}`;
+    } else if (currentBody === 'moon') {
+      const phase = moonPhase(now);
+      subsolarEl.textContent = `${phase.name} · ${Math.round(phase.illumination * 100)}% lit`;
+    } else {
+      const info = bodyById(currentBody);
+      subsolarEl.textContent = `${info.name} · year: ${info.yearLength}`;
+    }
   }
 }
 
@@ -811,12 +1089,24 @@ function animate(): void {
 
   // Real-time Sun: the terminator tracks the actual current time.
   const now = new Date();
-  const sun = sunDirection(now);
-  sunUniform.value.set(sun.x, sun.y, sun.z);
-  sunSprite.position.set(sun.x * 70, sun.y * 70, sun.z * 70);
+  if (currentBody === 'earth') {
+    const sun = sunDirection(now);
+    sunUniform.value.set(sun.x, sun.y, sun.z);
+    sunSprite.position.set(sun.x * 70, sun.y * 70, sun.z * 70);
+  } else {
+    sunUniform.value.copy(bodySun);
+  }
 
   // Clouds drift slowly eastward relative to the surface.
   if (!reducedMotion) clouds.rotation.y += dt * 0.0045;
+
+  // Other bodies rotate on their tilted axes; the Moon orbits in Earth view.
+  if (currentBody !== 'earth' && !reducedMotion) {
+    const mesh = bodyMeshes.get(currentBody);
+    if (mesh) mesh.rotation.y += dt * bodyById(currentBody).rotationSpeed;
+  }
+  if (currentBody === 'earth') updateMoonCompanion(now);
+  updateMoonLabel();
 
   // Re-pick under a stationary cursor as the globe auto-rotates.
   hoverTimer += dt;
