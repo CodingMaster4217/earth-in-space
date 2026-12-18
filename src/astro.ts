@@ -80,6 +80,15 @@ export function subsolarPoint(date: Date): LatLon {
   };
 }
 
+/** Inverse of latLonToVec3: geographic coordinates of a 3D point. */
+export function vec3ToLatLon(v: Vec3): LatLon {
+  const radius = Math.hypot(v.x, v.y, v.z);
+  return {
+    lat: Math.asin(v.y / radius) / DEG,
+    lon: normalizeLon(Math.atan2(-v.z, v.x) / DEG),
+  };
+}
+
 /** Unit vector pointing from Earth's centre toward the Sun. */
 export function sunDirection(date: Date): Vec3 {
   const { lat, lon } = subsolarPoint(date);

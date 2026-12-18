@@ -7,7 +7,16 @@ import {
   normalizeLon,
   subsolarPoint,
   sunDirection,
+  vec3ToLatLon,
 } from './astro';
+import {
+  countryAt,
+  formatPopulation,
+  prepareCountries,
+  unwrapRing,
+  type Country,
+  type PreparedCountry,
+} from './countries';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
 const loading = document.querySelector<HTMLDivElement>('#loading');
@@ -16,6 +25,17 @@ const subsolarEl = document.querySelector<HTMLDivElement>('#subsolar');
 const cloudsToggle = document.querySelector<HTMLInputElement>('#toggle-clouds');
 const atmosphereToggle =
   document.querySelector<HTMLInputElement>('#toggle-atmosphere');
+const bordersToggle = document.querySelector<HTMLInputElement>('#toggle-borders');
+const graticuleToggle =
+  document.querySelector<HTMLInputElement>('#toggle-graticule');
+const infoPanel = document.querySelector<HTMLDivElement>('#country-info');
+const infoName = document.querySelector<HTMLHeadingElement>('#country-name');
+const infoCapitalRow = document.querySelector<HTMLDivElement>('#country-capital-row');
+const infoCapital = document.querySelector<HTMLElement>('#country-capital');
+const infoPopulationRow =
+  document.querySelector<HTMLDivElement>('#country-population-row');
+const infoPopulation = document.querySelector<HTMLElement>('#country-population');
+const infoContinent = document.querySelector<HTMLElement>('#country-continent');
 const resetButton = document.querySelector<HTMLButtonElement>('#reset-view');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -232,6 +252,267 @@ const atmosphere = new THREE.Mesh(
 );
 scene.add(atmosphere);
 
+// --- Country borders, highlight and graticule -------------------------------
+// Border data (Natural Earth, public domain) is fetched at runtime so the
+// globe itself appears immediately; borders fade in when the data arrives.
+let countries: PreparedCountry[] = [];
+let hoveredCountry: PreparedCountry | null = null;
+let pinnedCountry: PreparedCountry | null = null;
+let shownCountry: PreparedCountry | null = null;
+
+const borderMaterial = new THREE.LineBasicMaterial({
+  color: 0xbfe0ff,
+  transparent: true,
+  opacity: 0.5,
+  depthWrite: false,
+});
+const borders = new THREE.LineSegments(new THREE.BufferGeometry(), borderMaterial);
+borders.renderOrder = 2;
+scene.add(borders);
+
+const highlightMaterial = new THREE.MeshBasicMaterial({
+  color: 0xffc857,
+  transparent: true,
+  opacity: 0.38,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const highlight = new THREE.Mesh(new THREE.BufferGeometry(), highlightMaterial);
+highlight.renderOrder = 3;
+highlight.visible = false;
+scene.add(highlight);
+
+const highlightOutline = new THREE.LineSegments(
+  new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({
+    color: 0xffd97a,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+  }),
+);
+highlightOutline.renderOrder = 4;
+highlightOutline.visible = false;
+scene.add(highlightOutline);
+
+/** Push [lon, lat] segment endpoints, subdividing long segments so the
+ *  line hugs the sphere instead of cutting through it. */
+function pushSegment(
+  positions: number[],
+  a: [number, number],
+  b: [number, number],
+  radius: number,
+): void {
+  const dLon = normalizeLon(b[0] - a[0]);
+  const dLat = b[1] - a[1];
+  const steps = Math.max(1, Math.ceil(Math.hypot(dLon, dLat) / 3));
+  let previous = a;
+  for (let i = 1; i <= steps; i++) {
+    const point: [number, number] = [
+      a[0] + (dLon * i) / steps,
+      a[1] + (dLat * i) / steps,
+    ];
+    for (const [lon, lat] of [previous, point]) {
+      const v = latLonToVec3(lat, lon, radius);
+      positions.push(v.x, v.y, v.z);
+    }
+    previous = point;
+  }
+}
+
+function buildBorderGeometry(list: PreparedCountry[]): THREE.BufferGeometry {
+  const positions: number[] = [];
+  for (const country of list) {
+    for (const polygon of country.polygons) {
+      for (const ring of polygon) {
+        for (let i = 0; i < ring.length; i++) {
+          pushSegment(positions, ring[i], ring[(i + 1) % ring.length], 1.0025);
+        }
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geometry;
+}
+
+/** Triangulated fill for one country, subdivided so it follows the sphere. */
+function buildHighlightGeometry(country: PreparedCountry): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const pushVertex = (lon: number, lat: number) => {
+    const v = latLonToVec3(lat, lon, 1.0035);
+    positions.push(v.x, v.y, v.z);
+  };
+  const subdivide = (
+    a: [number, number],
+    b: [number, number],
+    c: [number, number],
+    depth: number,
+  ): void => {
+    const maxEdge = Math.max(
+      Math.hypot(b[0] - a[0], b[1] - a[1]),
+      Math.hypot(c[0] - b[0], c[1] - b[1]),
+      Math.hypot(a[0] - c[0], a[1] - c[1]),
+    );
+    if (maxEdge <= 4 || depth >= 6) {
+      pushVertex(a[0], a[1]);
+      pushVertex(b[0], b[1]);
+      pushVertex(c[0], c[1]);
+      return;
+    }
+    const ab: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const bc: [number, number] = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
+    const ca: [number, number] = [(c[0] + a[0]) / 2, (c[1] + a[1]) / 2];
+    subdivide(a, ab, ca, depth + 1);
+    subdivide(ab, b, bc, depth + 1);
+    subdivide(ca, bc, c, depth + 1);
+    subdivide(ab, bc, ca, depth + 1);
+  };
+
+  for (const polygon of country.polygons) {
+    const [outer, ...holes] = polygon;
+    const contour = unwrapRing(outer, outer[0][0]);
+    // A polar ring (Antarctica) winds the full 360 degrees; earcut in
+    // lon/lat space handles it as a band down to the pole.
+    const contourPoints = contour.map(([lon, lat]) => new THREE.Vector2(lon, lat));
+    const holePoints = holes.map((hole) =>
+      unwrapRing(hole, outer[0][0]).map(([lon, lat]) => new THREE.Vector2(lon, lat)),
+    );
+    const faces = THREE.ShapeUtils.triangulateShape(contourPoints, holePoints);
+    const allPoints = [...contour, ...holes.flatMap((hole) => unwrapRing(hole, outer[0][0]))];
+    for (const face of faces) {
+      subdivide(allPoints[face[0]], allPoints[face[1]], allPoints[face[2]], 0);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geometry;
+}
+
+function buildOutlineGeometry(country: PreparedCountry): THREE.BufferGeometry {
+  const positions: number[] = [];
+  for (const polygon of country.polygons) {
+    for (const ring of polygon) {
+      for (let i = 0; i < ring.length; i++) {
+        pushSegment(positions, ring[i], ring[(i + 1) % ring.length], 1.0045);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geometry;
+}
+
+function showCountry(country: PreparedCountry | null): void {
+  if (country === shownCountry) return;
+  shownCountry = country;
+  const bordersOn = bordersToggle?.checked ?? true;
+  if (!country || !bordersOn) {
+    highlight.visible = false;
+    highlightOutline.visible = false;
+    if (infoPanel) infoPanel.hidden = true;
+    return;
+  }
+  highlight.geometry.dispose();
+  highlight.geometry = buildHighlightGeometry(country);
+  highlight.visible = true;
+  highlightOutline.geometry.dispose();
+  highlightOutline.geometry = buildOutlineGeometry(country);
+  highlightOutline.visible = true;
+
+  if (infoPanel && infoName && infoContinent) {
+    infoName.textContent = country.name;
+    infoContinent.textContent = country.continent;
+    if (infoCapitalRow && infoCapital) {
+      infoCapitalRow.style.display = country.capital ? '' : 'none';
+      infoCapital.textContent = country.capital ?? '';
+    }
+    const population = formatPopulation(country.population);
+    if (infoPopulationRow && infoPopulation) {
+      infoPopulationRow.style.display = population ? '' : 'none';
+      infoPopulation.textContent = population ?? '';
+    }
+    infoPanel.hidden = false;
+  }
+}
+
+fetch(`${import.meta.env.BASE_URL}data/countries.json`)
+  .then((response) => {
+    if (!response.ok) throw new Error(`countries.json: ${response.status}`);
+    return response.json() as Promise<Country[]>;
+  })
+  .then((data) => {
+    countries = prepareCountries(data);
+    borders.geometry.dispose();
+    borders.geometry = buildBorderGeometry(countries);
+  })
+  .catch(() => {
+    // Borders are an enhancement; the globe still works without them.
+    if (bordersToggle) {
+      bordersToggle.checked = false;
+      bordersToggle.disabled = true;
+    }
+  });
+
+// Graticule: lat/lon lines every 15 degrees.
+const graticule = (() => {
+  const positions: number[] = [];
+  for (let lat = -75; lat <= 75; lat += 15) {
+    for (let lon = -180; lon < 180; lon += 3) {
+      pushSegment(positions, [lon, lat], [lon + 3, lat], 1.0015);
+    }
+  }
+  for (let lon = -180; lon < 180; lon += 15) {
+    for (let lat = -90; lat < 90; lat += 3) {
+      pushSegment(positions, [lon, lat], [lon, lat + 3], 1.0015);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const lines = new THREE.LineSegments(
+    geometry,
+    new THREE.LineBasicMaterial({
+      color: 0x6fa8dc,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    }),
+  );
+  lines.renderOrder = 1;
+  lines.visible = false;
+  scene.add(lines);
+  return lines;
+})();
+
+// Hover / tap picking against the Earth sphere.
+const raycaster = new THREE.Raycaster();
+let pointerClient: { x: number; y: number } | null = null;
+let pointerInside = false;
+
+function pickCountry(clientX: number, clientY: number): PreparedCountry | null {
+  if (!countries.length || !(bordersToggle?.checked ?? true)) return null;
+  const ndc = new THREE.Vector2(
+    (clientX / window.innerWidth) * 2 - 1,
+    -(clientY / window.innerHeight) * 2 + 1,
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hit = raycaster.ray.intersectSphere(
+    new THREE.Sphere(new THREE.Vector3(0, 0, 0), 1),
+    new THREE.Vector3(),
+  );
+  if (!hit) return null;
+  const { lat, lon } = vec3ToLatLon(hit);
+  return countryAt(lat, lon, countries);
+}
+
+function refreshHover(): void {
+  if (!pointerInside || !pointerClient || pointers.size > 0) return;
+  hoveredCountry = pickCountry(pointerClient.x, pointerClient.y);
+  showCountry(hoveredCountry ?? pinnedCountry);
+  canvas.style.cursor = hoveredCountry ? 'pointer' : '';
+}
+
 // --- Starfield --------------------------------------------------------------
 function makeStarTexture(): THREE.Texture {
   const size = 64;
@@ -325,12 +606,16 @@ scene.add(sunSprite);
 const pointers = new Map<number, { x: number; y: number }>();
 let pinchDistance = 0;
 let lastMoveTime = 0;
+let tapStart: { x: number; y: number; time: number } | null = null;
 
 function markInteraction(): void {
   lastInteraction = performance.now();
 }
 
 canvas.addEventListener('pointerdown', (event) => {
+  tapStart = { x: event.clientX, y: event.clientY, time: performance.now() };
+  pointerClient = { x: event.clientX, y: event.clientY };
+  pointerInside = true;
   canvas.setPointerCapture(event.pointerId);
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   velocityLat = 0;
@@ -345,8 +630,10 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 
 canvas.addEventListener('pointermove', (event) => {
+  pointerClient = { x: event.clientX, y: event.clientY };
+  pointerInside = true;
   const previous = pointers.get(event.pointerId);
-  if (!previous) return;
+  if (!previous) return; // plain hover; picking happens in the render loop
   const dx = event.clientX - previous.x;
   const dy = event.clientY - previous.y;
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -379,6 +666,20 @@ canvas.addEventListener('pointermove', (event) => {
 });
 
 function endPointer(event: PointerEvent): void {
+  // A short, nearly stationary press is a tap/click: pin that country
+  // (or clear the pin when tapping ocean / space).
+  if (
+    event.type === 'pointerup' &&
+    tapStart &&
+    pointers.size === 1 &&
+    Math.hypot(event.clientX - tapStart.x, event.clientY - tapStart.y) < 7 &&
+    performance.now() - tapStart.time < 500
+  ) {
+    pinnedCountry = pickCountry(event.clientX, event.clientY);
+    hoveredCountry = pinnedCountry;
+    showCountry(pinnedCountry);
+  }
+  tapStart = null;
   pointers.delete(event.pointerId);
   pinchDistance = 0;
   markInteraction();
@@ -390,6 +691,12 @@ function endPointer(event: PointerEvent): void {
 
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('pointerleave', () => {
+  pointerInside = false;
+  hoveredCountry = null;
+  canvas.style.cursor = '';
+  showCountry(pinnedCountry);
+});
 
 canvas.addEventListener(
   'wheel',
@@ -433,6 +740,18 @@ cloudsToggle?.addEventListener('change', () => {
 atmosphereToggle?.addEventListener('change', () => {
   atmosphere.visible = atmosphereToggle.checked;
 });
+bordersToggle?.addEventListener('change', () => {
+  borders.visible = bordersToggle.checked;
+  if (!bordersToggle.checked) {
+    showCountry(null);
+    shownCountry = null;
+  } else {
+    showCountry(hoveredCountry ?? pinnedCountry);
+  }
+});
+graticuleToggle?.addEventListener('change', () => {
+  graticule.visible = graticuleToggle.checked;
+});
 
 // --- Resize ------------------------------------------------------------------
 function resize(): void {
@@ -458,6 +777,7 @@ function updateStatus(now: Date): void {
 // --- Main loop -------------------------------------------------------------------
 let previousTime = performance.now();
 let statusTimer = 0;
+let hoverTimer = 0;
 
 function animate(): void {
   requestAnimationFrame(animate);
@@ -497,6 +817,13 @@ function animate(): void {
 
   // Clouds drift slowly eastward relative to the surface.
   if (!reducedMotion) clouds.rotation.y += dt * 0.0045;
+
+  // Re-pick under a stationary cursor as the globe auto-rotates.
+  hoverTimer += dt;
+  if (hoverTimer > 0.08) {
+    hoverTimer = 0;
+    refreshHover();
+  }
 
   statusTimer += dt;
   if (statusTimer > 0.5) {

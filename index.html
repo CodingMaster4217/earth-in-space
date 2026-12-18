@@ -17,10 +17,21 @@
     <div class="panel controls-panel" aria-label="Layers">
       <label><input type="checkbox" id="toggle-clouds" checked /> Clouds</label>
       <label><input type="checkbox" id="toggle-atmosphere" checked /> Atmosphere</label>
+      <label><input type="checkbox" id="toggle-borders" checked /> Country borders</label>
+      <label><input type="checkbox" id="toggle-graticule" /> Graticule</label>
       <button type="button" id="reset-view">Reset view</button>
     </div>
 
-    <div class="panel hint-panel">Drag to rotate · Scroll or pinch to zoom</div>
+    <div class="panel hint-panel">Drag to rotate · Scroll or pinch to zoom · Hover or tap a country</div>
+
+    <div class="panel info-panel" id="country-info" hidden>
+      <h2 id="country-name"></h2>
+      <dl>
+        <div id="country-capital-row"><dt>Capital</dt><dd id="country-capital"></dd></div>
+        <div id="country-population-row"><dt>Population</dt><dd id="country-population"></dd></div>
+        <div><dt>Continent</dt><dd id="country-continent"></dd></div>
+      </dl>
+    </div>
 
     <div class="panel status-panel" aria-live="off">
       <div id="utc-clock">--:--:-- UTC</div>
