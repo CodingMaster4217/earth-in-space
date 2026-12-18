@@ -1,4 +1,5 @@
 export type BodyId =
+  | 'sun'
   | 'mercury'
   | 'venus'
   | 'earth'
@@ -37,6 +38,21 @@ export interface BodyInfo {
  * to scale — every body fills the view so its surface can be explored.
  */
 export const BODIES: BodyInfo[] = [
+  {
+    id: 'sun',
+    name: 'Sun',
+    texture: 'sun.jpg',
+    color: '#ffc857',
+    tilt: 7.25,
+    rotationSpeed: 0.008,
+    viewScale: 1.3,
+    tagline: 'Our star — 99.86% of the solar system by mass.',
+    diameter: '1.39 million km',
+    dayLength: '~27 Earth days at the equator',
+    yearLength: '~230 million years around the galaxy',
+    moons: '8 planets',
+    temperature: '5,505°C surface',
+  },
   {
     id: 'mercury',
     name: 'Mercury',

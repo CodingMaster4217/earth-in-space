@@ -19,6 +19,7 @@
       <label><input type="checkbox" id="toggle-atmosphere" checked /> Atmosphere</label>
       <label><input type="checkbox" id="toggle-borders" checked /> Country borders</label>
       <label><input type="checkbox" id="toggle-graticule" /> Graticule</label>
+      <label><input type="checkbox" id="toggle-system" checked /> Other planets</label>
       <button type="button" id="reset-view">Reset view</button>
     </div>
 
@@ -47,6 +48,7 @@
     <nav class="panel planet-bar" id="planet-bar" aria-label="Choose a planet"></nav>
 
     <button type="button" id="moon-label" hidden>Moon →</button>
+    <div id="body-labels"></div>
 
     <div class="panel status-panel" aria-live="off">
       <div id="utc-clock">--:--:-- UTC</div>

@@ -3,9 +3,9 @@ import { BODIES, bodyById } from '../src/planets';
 import { moonPhase } from '../src/astro';
 
 describe('bodies', () => {
-  it('lists all eight planets plus the Moon, Earth third', () => {
+  it('lists the Sun, all eight planets and the Moon', () => {
     expect(BODIES.map((b) => b.id)).toEqual([
-      'mercury', 'venus', 'earth', 'moon', 'mars',
+      'sun', 'mercury', 'venus', 'earth', 'moon', 'mars',
       'jupiter', 'saturn', 'uranus', 'neptune',
     ]);
   });
