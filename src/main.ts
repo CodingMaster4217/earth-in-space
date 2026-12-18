@@ -748,6 +748,11 @@ const NO_ATMOSPHERE: BodyId[] = [
  */
 const bodySun = new THREE.Vector3(1, 0, 0);
 function setBodySun(id: BodyId): void {
+  // Match the real Sun's seasonal height: in December it sits south of the
+  // equator (declination about -23 degrees), so light comes from below on
+  // Earth and the Moon. Other planets use the same declination so every
+  // body aims at the Sun the same way.
+  const declination = Math.asin(sunDirection(simNow()).y);
   if (id === 'moon') {
     const phase = moonPhase(simNow());
     const cameraDir = latLonToVec3(HOME.lat, HOME.lon, 1);
@@ -759,8 +764,10 @@ function setBodySun(id: BodyId): void {
         new THREE.Vector3(0, 1, 0),
         waxing ? -phaseAngle : phaseAngle,
       );
+    bodySun.y = Math.sin(declination);
+    bodySun.normalize();
   } else {
-    const fixed = latLonToVec3(16, HOME.lon + 62, 1);
+    const fixed = latLonToVec3((declination * 180) / Math.PI, HOME.lon + 62, 1);
     bodySun.set(fixed.x, fixed.y, fixed.z);
   }
 }
