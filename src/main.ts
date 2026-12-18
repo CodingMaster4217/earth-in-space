@@ -48,9 +48,10 @@ const taglineEl = document.querySelector<HTMLParagraphElement>('#body-tagline');
 const hintEl = document.querySelector<HTMLDivElement>('#hint');
 const planetBar = document.querySelector<HTMLElement>('#planet-bar');
 const planetPanel = document.querySelector<HTMLDivElement>('#planet-info');
-const moonLabel = document.querySelector<HTMLButtonElement>('#moon-label');
 const systemToggle = document.querySelector<HTMLInputElement>('#toggle-system');
 const bodyLabels = document.querySelector<HTMLDivElement>('#body-labels');
+const simDateEl = document.querySelector<HTMLSpanElement>('#sim-date');
+const timeButtons = document.querySelector<HTMLDivElement>('#time-buttons');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -78,6 +79,30 @@ let velocityLat = 0; // degrees per second
 let velocityLon = 0;
 let lastInteraction = performance.now();
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// --- Simulation clock: real time by default, speedable so the planets can
+// be watched revolving around the Sun at their different rates.
+let simMs = Date.now();
+let speedDaysPerSecond = 1 / 86_400; // real time
+function simNow(): Date {
+  return new Date(simMs);
+}
+timeButtons?.querySelectorAll('button').forEach((button) => {
+  button.addEventListener('click', () => {
+    timeButtons
+      .querySelectorAll('button')
+      .forEach((b) => b.classList.toggle('active', b === button));
+    const value = button.dataset.days;
+    if (value === 'real') {
+      simMs = Date.now();
+      speedDaysPerSecond = 1 / 86_400;
+    } else {
+      speedDaysPerSecond = Number(value ?? 0);
+    }
+    layoutSystem();
+    updateStatus(simNow());
+  });
+});
 
 // --- Textures -------------------------------------------------------------
 const manager = new THREE.LoadingManager();
@@ -107,6 +132,7 @@ function makeBodyMaterial(
   nightMap: THREE.Texture | null,
   rimColor: string,
   rimStrength: number,
+  sun: { value: THREE.Vector3 } = sunUniform,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
   uniforms: {
@@ -115,7 +141,7 @@ function makeBodyMaterial(
     hasNight: { value: nightMap ? 1 : 0 },
     rimColor: { value: new THREE.Color(rimColor) },
     rimStrength: { value: rimStrength },
-    sunDirection: sunUniform,
+    sunDirection: sun,
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -613,38 +639,6 @@ function makeStars(count: number, radius: number, size: number): THREE.Points {
 scene.add(makeStars(2600, 90, 0.55));
 scene.add(makeStars(500, 85, 1.0));
 
-// --- Sun glow sprite ---------------------------------------------------------
-function makeSunSprite(): THREE.Sprite {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    gradient.addColorStop(0, 'rgba(255,252,240,1)');
-    gradient.addColorStop(0.12, 'rgba(255,240,200,0.9)');
-    gradient.addColorStop(0.35, 'rgba(255,205,120,0.28)');
-    gradient.addColorStop(1, 'rgba(255,180,80,0)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, size, size);
-  }
-  const sprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: new THREE.CanvasTexture(c),
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    }),
-  );
-  sprite.scale.setScalar(26);
-  return sprite;
-}
-
-const sunSprite = makeSunSprite();
-scene.add(sunSprite);
-
-
 // --- Other planets and the Moon ----------------------------------------------
 // Earth is the focus and the default. Other bodies load their texture lazily
 // on first visit; sizes are not to scale so each surface fills the view.
@@ -710,12 +704,6 @@ function ensureBody(id: BodyId): THREE.Group {
           ),
         );
   group.add(mesh);
-  if (id === 'sun') {
-    const corona = makeSunSprite();
-    corona.scale.setScalar(5.2);
-    (corona.material as THREE.SpriteMaterial).opacity = 0.5;
-    group.add(corona);
-  }
   if (id === 'saturn') group.add(makeSaturnRings());
   group.visible = false;
   scene.add(group);
@@ -724,67 +712,31 @@ function ensureBody(id: BodyId): THREE.Group {
   return group;
 }
 
-// The Moon also orbits in the Earth view, at its real current phase
-// (distance compressed so it stays in frame; click it to visit).
-const moonCompanion = new THREE.Mesh(
-  new THREE.SphereGeometry(0.27, 48, 32),
-  makeBodyMaterial(loadPlanetTexture('moon.jpg'), null, '#cfd4da', 0.06),
-);
-earthGroup.add(moonCompanion);
-
-function updateMoonCompanion(now: Date): void {
+// The Moon in Earth's sky: a labelled image at its real phase direction,
+// sized to match how Earth appears from the Moon.
+function moonDirection(now: Date): THREE.Vector3 {
   const phase = moonPhase(now);
   const sun = sunDirection(now);
-  const direction = new THREE.Vector3(sun.x, sun.y, sun.z)
-    .applyAxisAngle(new THREE.Vector3(0, 1, 0), phase.elongation);
+  const direction = new THREE.Vector3(sun.x, sun.y, sun.z).applyAxisAngle(
+    new THREE.Vector3(0, 1, 0),
+    phase.elongation,
+  );
   direction.y += Math.sin(phase.elongation * 2) * 0.08;
-  direction.normalize();
-  moonCompanion.position.copy(direction.multiplyScalar(2.35));
-  moonCompanion.rotation.y += 0.0004;
+  return direction.normalize();
 }
 
 function moonAt(clientX: number, clientY: number): boolean {
   if (currentBody !== 'earth') return false;
-  const ndc = new THREE.Vector2(
-    (clientX / window.innerWidth) * 2 - 1,
-    -(clientY / window.innerHeight) * 2 + 1,
-  );
-  raycaster.setFromCamera(ndc, camera);
-  return (
-    raycaster.ray.distanceSqToPoint(moonCompanion.position) < 0.34 * 0.34 &&
-    raycaster.ray.direction.dot(
-      moonCompanion.position.clone().sub(camera.position),
-    ) > 0
-  );
+  const sprite = distantBodies.get('moon');
+  if (!sprite || !sprite.visible) return false;
+  const world = sprite.position.clone().add(camera.position);
+  const projected = world.project(camera);
+  if (projected.z > 1) return false;
+  const x = ((projected.x + 1) / 2) * window.innerWidth;
+  const y = ((1 - projected.y) / 2) * window.innerHeight;
+  return Math.hypot(clientX - x, clientY - y) < 34;
 }
 
-function updateMoonLabel(): void {
-  if (!moonLabel) return;
-  if (currentBody !== 'earth') {
-    moonLabel.hidden = true;
-    return;
-  }
-  const toMoon = moonCompanion.position.clone().sub(camera.position);
-  const distance = toMoon.length();
-  const direction = toMoon.clone().normalize();
-  const closest = camera.position
-    .clone()
-    .add(direction.multiplyScalar(-camera.position.dot(direction)));
-  const occluded =
-    closest.length() < 1.04 && -camera.position.dot(toMoon.clone().normalize()) > 0
-      ? camera.position.length() < distance
-      : false;
-  const projected = moonCompanion.position.clone().project(camera);
-  const onScreen =
-    projected.z < 1 && Math.abs(projected.x) < 0.96 && Math.abs(projected.y) < 0.92;
-  moonLabel.hidden = occluded || !onScreen;
-  if (!moonLabel.hidden) {
-    moonLabel.style.left = `${((projected.x + 1) / 2) * window.innerWidth}px`;
-    moonLabel.style.top = `${((1 - projected.y) / 2) * window.innerHeight}px`;
-  }
-}
-
-// The glow shell suits rocky worlds with skies; gas giants keep just the rim.
 const NO_ATMOSPHERE: BodyId[] = [
   'sun', 'mercury', 'moon', 'jupiter', 'saturn', 'uranus', 'neptune',
 ];
@@ -797,7 +749,7 @@ const NO_ATMOSPHERE: BodyId[] = [
 const bodySun = new THREE.Vector3(1, 0, 0);
 function setBodySun(id: BodyId): void {
   if (id === 'moon') {
-    const phase = moonPhase(new Date());
+    const phase = moonPhase(simNow());
     const cameraDir = latLonToVec3(HOME.lat, HOME.lon, 1);
     const phaseAngle = Math.PI - phase.elongation;
     const waxing = phase.elongation <= Math.PI;
@@ -859,13 +811,12 @@ function switchBody(id: BodyId): void {
     view.lon = HOME.lon;
     setBodySun(id);
   }
-  sunSprite.visible = id === 'earth';
   layoutSystem();
   targetRadius = homeRadius() * info.viewScale;
   velocityLat = 0;
   velocityLon = 0;
   markInteraction();
-  updateStatus(new Date());
+  updateStatus(simNow());
 }
 
 if (planetBar) {
@@ -882,7 +833,6 @@ if (planetBar) {
     planetBar.append(button);
   }
 }
-moonLabel?.addEventListener('click', () => switchBody('moon'));
 
 
 // --- The surrounding solar system: distant sky imagery ----------------------
@@ -898,6 +848,48 @@ const distantBodies = new Map<BodyId, THREE.Sprite>();
 const miniLabels = new Map<BodyId, HTMLButtonElement>();
 
 /** Circular planet image cropped from its equirectangular texture. */
+let moonSpriteCanvas: HTMLCanvasElement | null = null;
+let moonSpriteTexture: THREE.CanvasTexture | null = null;
+let moonSpriteImage: HTMLImageElement | null = null;
+
+/** Redraw the Moon image with tonight's phase shadow. */
+function redrawMoonPhase(now: Date): void {
+  const canvas = moonSpriteCanvas;
+  const image = moonSpriteImage;
+  if (!canvas || !image || !image.complete || image.naturalWidth === 0) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const phase = moonPhase(now);
+  const cx = 128;
+  const cy = 128;
+  const radius = 104;
+  ctx.clearRect(0, 0, 256, 256);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+  const crop = image.height;
+  ctx.drawImage(
+    image,
+    (image.width - crop) / 2,
+    0,
+    crop,
+    crop,
+    cx - radius,
+    cy - radius,
+    radius * 2,
+    radius * 2,
+  );
+  const waxing = phase.elongation <= Math.PI;
+  const offset = (1 - 2 * phase.illumination) * radius * 1.02 * (waxing ? -1 : 1);
+  ctx.fillStyle = 'rgba(2, 4, 12, 0.88)';
+  ctx.beginPath();
+  ctx.arc(cx + offset, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  if (moonSpriteTexture) moonSpriteTexture.needsUpdate = true;
+}
+
 function makeDistantSprite(id: BodyId): THREE.Sprite {
   const info = bodyById(id);
   const canvas = document.createElement('canvas');
@@ -911,6 +903,11 @@ function makeDistantSprite(id: BodyId): THREE.Sprite {
   sprite.scale.setScalar(distantScale(id));
 
   const image = new Image();
+  if (id === 'moon') {
+    moonSpriteCanvas = canvas;
+    moonSpriteTexture = texture;
+    moonSpriteImage = image;
+  }
   image.onload = () => {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -949,12 +946,12 @@ function makeDistantSprite(id: BodyId): THREE.Sprite {
     );
     // Limb shading so the disc reads as a sphere, not a sticker.
     const shade = ctx.createRadialGradient(
-      cx - radius * 0.35,
-      cy - radius * 0.35,
-      radius * 0.2,
       cx,
       cy,
-      radius * 1.15,
+      radius * 0.55,
+      cx,
+      cy,
+      radius * 1.05,
     );
     shade.addColorStop(0, 'rgba(0,0,0,0)');
     shade.addColorStop(1, 'rgba(0,0,10,0.55)');
@@ -1001,11 +998,59 @@ function ensureDistantBody(id: BodyId): THREE.Sprite {
 
 // Earth seen from the Moon is the one local exception besides the Moon
 // companion in Earth view: a real nearby globe in the Moon's sky.
-const localEarth = new THREE.Mesh(
-  new THREE.SphereGeometry(0.2, 48, 32),
-  new THREE.MeshBasicMaterial({ map: dayTexture, color: 0xd8e4f2 }),
-);
-localEarth.position.set(1.5, 0.85, -4.0);
+// Earth from the Moon as a phase image: its lit fraction is the complement
+// of the Moon's (waxing gibbous Moon = waning crescent Earth).
+let earthSpriteCanvas: HTMLCanvasElement | null = null;
+let earthSpriteTexture: THREE.CanvasTexture | null = null;
+let earthSpriteImage: HTMLImageElement | null = null;
+const localEarth = (() => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  earthSpriteCanvas = canvas;
+  earthSpriteTexture = texture;
+  const image = new Image();
+  earthSpriteImage = image;
+  image.onload = () => redrawEarthPhase(simNow());
+  image.src = `${import.meta.env.BASE_URL}textures/earth-day.jpg`;
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }),
+  );
+  sprite.scale.setScalar(0.85);
+  sprite.position.set(1.5, 0.85, -4.0);
+  return sprite;
+})();
+
+function redrawEarthPhase(now: Date): void {
+  const canvas = earthSpriteCanvas;
+  const image = earthSpriteImage;
+  if (!canvas || !image || !image.complete || image.naturalWidth === 0) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const moon = moonPhase(now);
+  const illumination = 1 - moon.illumination;
+  const earthWaxing = moon.elongation > Math.PI;
+  const cx = 128;
+  const cy = 128;
+  const radius = 104;
+  ctx.clearRect(0, 0, 256, 256);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+  const crop = image.height;
+  ctx.drawImage(image, (image.width - crop) / 2, 0, crop, crop,
+    cx - radius, cy - radius, radius * 2, radius * 2);
+  const offset = (1 - 2 * illumination) * radius * 1.02 * (earthWaxing ? -1 : 1);
+  ctx.fillStyle = 'rgba(2, 4, 12, 0.88)';
+  ctx.beginPath();
+  ctx.arc(cx + offset, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  if (earthSpriteTexture) earthSpriteTexture.needsUpdate = true;
+}
 localEarth.visible = false;
 scene.add(localEarth);
 
@@ -1037,18 +1082,47 @@ const asteroidBelt = new THREE.Points(
 );
 systemGroup.add(asteroidBelt);
 
+// Faint ecliptic ring: the track the planets travel along as time speeds up.
+const ecliptic = (() => {
+  const points: THREE.Vector3[] = [];
+  for (let i = 0; i <= 128; i++) {
+    const angle = (i / 128) * Math.PI * 2;
+    points.push(
+      new THREE.Vector3(
+        Math.cos(angle) * SKY_RADIUS,
+        0,
+        -Math.sin(angle) * SKY_RADIUS,
+      ),
+    );
+  }
+  const line = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(points),
+    new THREE.LineBasicMaterial({
+      color: 0x5ea8ff,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+    }),
+  );
+  systemGroup.add(line);
+  return line;
+})();
+void ecliptic;
+
 function layoutSystem(): void {
-  const now = new Date();
+  const now = simNow();
   const showSystem = systemToggle?.checked ?? true;
   systemGroup.visible = showSystem;
   localEarth.visible = showSystem && currentBody === 'moon';
-  if (currentBody === 'moon') ensureLabel('earth');
+  if (currentBody === 'moon') {
+    ensureLabel('earth');
+    redrawEarthPhase(now);
+  }
   for (const body of BODIES) {
     // Local pair: Moon companion covers Earth view, localEarth covers Moon
     // view. Everything else is distant imagery, from every viewpoint.
     const local =
       body.id === currentBody ||
-      (currentBody === 'earth' && body.id === 'moon') ||
       (currentBody === 'moon' && body.id === 'earth');
     const label = miniLabels.get(body.id);
     if (local) {
@@ -1060,8 +1134,26 @@ function layoutSystem(): void {
       continue;
     }
     const sprite = ensureDistantBody(body.id);
-    const dir = distantDirection(currentBody, body.id, now);
-    sprite.position.set(dir.x * SKY_RADIUS, dir.y * SKY_RADIUS, dir.z * SKY_RADIUS);
+    if (currentBody === 'earth' && body.id === 'moon') {
+      const dir = moonDirection(now);
+      sprite.position.copy(dir.multiplyScalar(SKY_RADIUS));
+      // Same apparent size as Earth seen from the Moon.
+      sprite.scale.setScalar(1.15);
+      redrawMoonPhase(now);
+    } else if (body.id === 'sun') {
+      // The Sun image must sit where the light actually comes from:
+      // the real Sun direction at Earth/Moon, the presentation sun elsewhere.
+      const dir =
+        currentBody === 'earth' || currentBody === 'moon'
+          ? sunDirection(now)
+          : { x: bodySun.x, y: bodySun.y, z: bodySun.z };
+      sprite.position.set(dir.x * SKY_RADIUS, dir.y * SKY_RADIUS, dir.z * SKY_RADIUS);
+      sprite.scale.setScalar(distantScale(body.id));
+    } else {
+      const dir = distantDirection(currentBody, body.id, now);
+      sprite.position.set(dir.x * SKY_RADIUS, dir.y * SKY_RADIUS, dir.z * SKY_RADIUS);
+      sprite.scale.setScalar(distantScale(body.id));
+    }
     sprite.visible = showSystem;
   }
   // Belt directions from the centred body, on the sky sphere.
@@ -1113,6 +1205,58 @@ function updateBodyLabels(): void {
     const y = clamp(projected.y, -0.88, 0.9);
     label.style.left = `${((x + 1) / 2) * window.innerWidth}px`;
     label.style.top = `${((1 - y) / 2) * window.innerHeight}px`;
+  }
+  if (currentBody === 'moon' && localEarth.visible) {
+    const sunSprite = distantBodies.get('sun');
+    if (sunSprite) {
+      const earthScreen = localEarth.position.clone().project(camera);
+      const sunScreen = sunSprite.position
+        .clone()
+        .add(camera.position)
+        .project(camera);
+      if (sunScreen.z > 1) {
+        sunScreen.x = -sunScreen.x;
+        sunScreen.y = -sunScreen.y;
+      }
+      if (earthScreen.z < 1) {
+        const moon = moonPhase(simNow());
+        const earthWaxing = moon.elongation > Math.PI;
+        const shadowAngle = Math.atan2(
+          earthScreen.y - sunScreen.y,
+          earthScreen.x - sunScreen.x,
+        );
+        (localEarth.material as THREE.SpriteMaterial).rotation =
+          shadowAngle - (earthWaxing ? Math.PI : 0);
+      }
+    }
+  }
+  // Rotate the Moon image so its dark side faces away from the Sun.
+  const moonSprite = distantBodies.get('moon');
+  const sunSprite = distantBodies.get('sun');
+  if (currentBody === 'earth' && moonSprite?.visible && sunSprite) {
+    const moonScreen = moonSprite.position
+      .clone()
+      .add(camera.position)
+      .project(camera);
+    const sunScreen = sunSprite.position
+      .clone()
+      .add(camera.position)
+      .project(camera);
+    if (sunScreen.z > 1) {
+      sunScreen.x = -sunScreen.x;
+      sunScreen.y = -sunScreen.y;
+    }
+    if (moonScreen.z < 1) {
+      const phase = moonPhase(simNow());
+      const waxing = phase.elongation <= Math.PI;
+      // Canvas shadow sits on -x when waxing, +x when waning.
+      const shadowAngle = Math.atan2(
+        moonScreen.y - sunScreen.y,
+        moonScreen.x - sunScreen.x,
+      );
+      (moonSprite.material as THREE.SpriteMaterial).rotation =
+        shadowAngle - (waxing ? Math.PI : 0);
+    }
   }
 }
 
@@ -1293,6 +1437,14 @@ function updateStatus(now: Date): void {
   if (clockEl) {
     clockEl.textContent = `${now.toISOString().slice(11, 19)} UTC`;
   }
+  if (simDateEl) {
+    simDateEl.textContent = now.toLocaleDateString('en-CA', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+  }
   if (subsolarEl) {
     if (currentBody === 'earth') {
       subsolarEl.textContent = `Sun overhead: ${formatLatLon(subsolarPoint(now))}`;
@@ -1310,12 +1462,14 @@ function updateStatus(now: Date): void {
 let previousTime = performance.now();
 let statusTimer = 0;
 let hoverTimer = 0;
+let layoutTimer = 0;
 
 function animate(): void {
   requestAnimationFrame(animate);
   const nowMs = performance.now();
   const dt = Math.min((nowMs - previousTime) / 1000, 0.05);
   previousTime = nowMs;
+  simMs += dt * speedDaysPerSecond * 86_400_000;
 
   // Inertia after a flick.
   if (pointers.size === 0 && (Math.abs(velocityLon) > 0.02 || Math.abs(velocityLat) > 0.02)) {
@@ -1342,11 +1496,10 @@ function animate(): void {
   camera.lookAt(0, 0, 0);
 
   // Real-time Sun: the terminator tracks the actual current time.
-  const now = new Date();
+  const now = simNow();
   if (currentBody === 'earth') {
     const sun = sunDirection(now);
     sunUniform.value.set(sun.x, sun.y, sun.z);
-    sunSprite.position.set(sun.x * 70, sun.y * 70, sun.z * 70);
   } else {
     sunUniform.value.copy(bodySun);
   }
@@ -1359,9 +1512,7 @@ function animate(): void {
     const mesh = bodyMeshes.get(currentBody);
     if (mesh) mesh.rotation.y += dt * bodyById(currentBody).rotationSpeed;
   }
-  if (currentBody === 'earth') updateMoonCompanion(now);
   systemGroup.position.copy(camera.position);
-  updateMoonLabel();
   updateBodyLabels();
 
   // Re-pick under a stationary cursor as the globe auto-rotates.
@@ -1376,10 +1527,17 @@ function animate(): void {
     statusTimer = 0;
     updateStatus(now);
   }
+  // At speed, planet directions and the Moon's phase move visibly.
+  layoutTimer += dt;
+  if (speedDaysPerSecond > 1 / 86_400 && layoutTimer > 0.2) {
+    layoutTimer = 0;
+    if (currentBody === 'moon') setBodySun('moon');
+    layoutSystem();
+  }
 
   renderer.render(scene, camera);
 }
 
 layoutSystem();
-updateStatus(new Date());
+updateStatus(simNow());
 animate();

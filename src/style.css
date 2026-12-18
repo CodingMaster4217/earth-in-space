@@ -348,3 +348,40 @@ body {
 }
 .body-label:hover { background: rgba(94, 168, 255, 0.35); color: #fff; }
 .body-label.edge { opacity: 0.72; border-style: dashed; }
+
+.time-panel {
+  left: 18px;
+  bottom: 118px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+#sim-date {
+  display: block;
+  color: rgba(220, 235, 255, 0.85);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 6px;
+}
+.time-buttons { display: flex; gap: 4px; }
+.time-buttons button {
+  border: 1px solid rgba(140, 175, 230, 0.3);
+  background: transparent;
+  color: #c7d5ea;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.time-buttons button:hover { background: rgba(94, 168, 255, 0.16); }
+.time-buttons button.active {
+  background: rgba(94, 168, 255, 0.28);
+  color: #fff;
+  border-color: rgba(94, 168, 255, 0.6);
+}
+@media (max-width: 640px) {
+  .time-panel { left: 12px; bottom: 64px; }
+}
+.time-panel { left: auto; right: 18px; bottom: 118px; }
+@media (max-width: 640px) { .time-panel { right: 12px; bottom: 118px; } }
+.time-panel { top: 252px; bottom: auto; }
+@media (max-width: 640px) { .time-panel { top: auto; bottom: 118px; } }

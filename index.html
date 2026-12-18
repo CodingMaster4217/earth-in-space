@@ -45,9 +45,19 @@
       </dl>
     </div>
 
+    <div class="panel time-panel" aria-label="Time speed">
+      <span id="sim-date"></span>
+      <div class="time-buttons" id="time-buttons">
+        <button type="button" data-days="0" title="Pause time">⏸</button>
+        <button type="button" data-days="real" class="active" title="Real time">1×</button>
+        <button type="button" data-days="1" title="One day per second">1 day/s</button>
+        <button type="button" data-days="30" title="Thirty days per second">30 days/s</button>
+        <button type="button" data-days="365" title="One year per second">1 yr/s</button>
+      </div>
+    </div>
+
     <nav class="panel planet-bar" id="planet-bar" aria-label="Choose a planet"></nav>
 
-    <button type="button" id="moon-label" hidden>Moon →</button>
     <div id="body-labels"></div>
 
     <div class="panel status-panel" aria-live="off">
