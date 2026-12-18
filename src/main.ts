@@ -899,18 +899,17 @@ function ensureMiniBody(id: BodyId): THREE.Group {
   const existing = miniBodies.get(id);
   if (existing) return existing;
   const info = bodyById(id);
-  const radius = miniRadius(id);
   const group = new THREE.Group();
   const texture =
     id === 'earth' ? dayTexture : loadPlanetTexture(info.texture!);
   const mesh =
     id === 'sun'
       ? new THREE.Mesh(
-          new THREE.SphereGeometry(radius, 48, 32),
+          new THREE.SphereGeometry(1, 48, 32),
           new THREE.MeshBasicMaterial({ map: texture }),
         )
       : new THREE.Mesh(
-          new THREE.SphereGeometry(radius, 48, 32),
+          new THREE.SphereGeometry(1, 48, 32),
           makeBodyMaterial(texture, null, info.color, 0.25),
         );
   group.add(mesh);
@@ -921,7 +920,6 @@ function ensureMiniBody(id: BodyId): THREE.Group {
   }
   if (id === 'saturn') {
     const rings = makeSaturnRings();
-    rings.scale.setScalar(radius);
     group.add(rings);
   }
   systemGroup.add(group);
@@ -959,9 +957,9 @@ const asteroidBelt = new THREE.Points(
   beltGeometry,
   new THREE.PointsMaterial({
     color: 0xcbb59a,
-    size: 0.045,
+    size: 0.03,
     transparent: true,
-    opacity: 0.75,
+    opacity: 0.6,
     depthWrite: false,
   }),
 );
@@ -987,6 +985,7 @@ function layoutSystem(): void {
     if (!group.parent) systemGroup.add(group);
     const pos = relativeDisplayPosition(currentBody, body.id, now);
     group.position.set(pos.x, pos.y, pos.z);
+    group.scale.setScalar(miniRadius(body.id, currentBody));
     group.visible = showSystem;
   }
   // Re-project the belt around the centred body.

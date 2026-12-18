@@ -334,7 +334,7 @@ body {
 .body-label {
   position: fixed;
   z-index: 3;
-  transform: translate(-50%, -190%);
+  transform: translate(-50%, -170%);
   border: 1px solid rgba(180, 205, 240, 0.35);
   background: rgba(8, 13, 24, 0.62);
   color: #dbe7fa;

@@ -66,7 +66,7 @@ export function relativeDisplayPosition(
   ) {
     // The Earth-view Moon companion handles earth->moon; this is moon->earth,
     // hand-placed so Earth hangs prominently in the Moon's sky.
-    return { x: 2.5, y: 1.45, z: -3.6 };
+    return { x: 1.5, y: 0.85, z: -4.0 };
   }
   const from = heliocentricPosition(current, date);
   const to = heliocentricPosition(other, date);
@@ -80,27 +80,34 @@ export function relativeDisplayPosition(
   return { x: (dx / au) * scaled, y: lift, z: (dz / au) * scaled };
 }
 
-/** Mini-body radius in the surrounding system view. */
-export function miniRadius(id: BodyId): number {
+/**
+ * Mini-body radius in the surrounding system view: deliberately tiny, the
+ * way planets actually look from afar — Jupiter is a small disc from Earth,
+ * the rocky planets are bright dots. Relative sizes still rank correctly
+ * (Jupiter biggest, then Saturn, ice giants, Earth/Venus, Mars, Mercury),
+ * and Earth looms larger from the Moon, as it really does.
+ */
+export function miniRadius(id: BodyId, current?: BodyId): number {
+  if (id === 'earth' && current === 'moon') return 0.2;
   switch (id) {
     case 'sun':
-      return 0.85;
+      return 0.18;
     case 'jupiter':
-      return 0.55;
+      return 0.13;
     case 'saturn':
-      return 0.5;
+      return 0.11;
     case 'uranus':
     case 'neptune':
-      return 0.33;
+      return 0.075;
     case 'earth':
-      return 0.3;
+      return 0.06;
     case 'venus':
-      return 0.28;
+      return 0.058;
     case 'mars':
-      return 0.22;
+      return 0.045;
     case 'moon':
-      return 0.18;
+      return 0.035;
     default:
-      return 0.19;
+      return 0.04;
   }
 }

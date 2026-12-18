@@ -52,5 +52,9 @@ describe('display placement', () => {
     const pos = relativeDisplayPosition('moon', 'earth', date);
     expect(Math.hypot(pos.x, pos.y, pos.z)).toBeGreaterThan(3.5);
     expect(miniRadius('sun')).toBeGreaterThan(miniRadius('jupiter'));
+    // Neighbours look tiny from afar, Jupiter biggest of the planets.
+    expect(miniRadius('jupiter')).toBeLessThan(0.2);
+    expect(miniRadius('jupiter')).toBeGreaterThan(miniRadius('mars'));
+    expect(miniRadius('earth', 'moon')).toBeGreaterThan(miniRadius('earth'));
   });
 });
