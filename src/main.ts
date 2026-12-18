@@ -20,10 +20,9 @@ import {
 } from './countries';
 import { BODIES, bodyById, type BodyId } from './planets';
 import {
-  displayDistance,
+  distantDirection,
+  distantScale,
   heliocentricPosition,
-  miniRadius,
-  relativeDisplayPosition,
 } from './system';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
@@ -886,59 +885,131 @@ if (planetBar) {
 moonLabel?.addEventListener('click', () => switchBody('moon'));
 
 
-// --- The surrounding solar system ---------------------------------------------
-// Every other body hangs in space around the one you're visiting, in roughly
-// its real current direction (distances compressed logarithmically), with a
-// clickable label. The asteroid belt rings between Mars and Jupiter.
+// --- The surrounding solar system: distant sky imagery ----------------------
+// Except for the Earth–Moon pair, which stays local and physical, every
+// other body is an image on a far sky sphere centred on the camera: correct
+// direction, tiny apparent size, labelled — and impossible to approach or
+// pass by zooming, however far out you go. The asteroid belt is the same:
+// a faint band of distant points, never a place the camera flies through.
+const SKY_RADIUS = 60;
 const systemGroup = new THREE.Group();
 scene.add(systemGroup);
-const miniBodies = new Map<BodyId, THREE.Group>();
+const distantBodies = new Map<BodyId, THREE.Sprite>();
 const miniLabels = new Map<BodyId, HTMLButtonElement>();
 
-function ensureMiniBody(id: BodyId): THREE.Group {
-  const existing = miniBodies.get(id);
-  if (existing) return existing;
+/** Circular planet image cropped from its equirectangular texture. */
+function makeDistantSprite(id: BodyId): THREE.Sprite {
   const info = bodyById(id);
-  const group = new THREE.Group();
-  const texture =
-    id === 'earth' ? dayTexture : loadPlanetTexture(info.texture!);
-  const mesh =
-    id === 'sun'
-      ? new THREE.Mesh(
-          new THREE.SphereGeometry(1, 48, 32),
-          new THREE.MeshBasicMaterial({ map: texture }),
-        )
-      : new THREE.Mesh(
-          new THREE.SphereGeometry(1, 48, 32),
-          makeBodyMaterial(texture, null, info.color, 0.25),
-        );
-  group.add(mesh);
-  if (id === 'sun') {
-    const glow = makeSunSprite();
-    glow.scale.setScalar(3.4);
-    group.add(glow);
-  }
-  if (id === 'saturn') {
-    const rings = makeSaturnRings();
-    group.add(rings);
-  }
-  systemGroup.add(group);
-  miniBodies.set(id, group);
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }),
+  );
+  sprite.scale.setScalar(distantScale(id));
 
-  if (bodyLabels) {
-    const label = document.createElement('button');
-    label.type = 'button';
-    label.className = 'body-label';
-    label.textContent = info.name;
-    label.addEventListener('click', () => switchBody(id));
-    bodyLabels.append(label);
-    miniLabels.set(id, label);
-  }
-  return group;
+  const image = new Image();
+  image.onload = () => {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const cx = 128;
+    const cy = 128;
+    const radius = id === 'saturn' ? 62 : 104;
+    if (id === 'saturn') {
+      ctx.strokeStyle = 'rgba(216, 196, 160, 0.85)';
+      ctx.lineWidth = 13;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 116, 34, -0.32, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (id === 'sun') {
+      const glow = ctx.createRadialGradient(cx, cy, radius * 0.4, cx, cy, 128);
+      glow.addColorStop(0, 'rgba(255, 220, 150, 0.85)');
+      glow.addColorStop(1, 'rgba(255, 180, 80, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, 256, 256);
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+    const crop = image.height;
+    ctx.drawImage(
+      image,
+      (image.width - crop) / 2,
+      0,
+      crop,
+      crop,
+      cx - radius,
+      cy - radius,
+      radius * 2,
+      radius * 2,
+    );
+    // Limb shading so the disc reads as a sphere, not a sticker.
+    const shade = ctx.createRadialGradient(
+      cx - radius * 0.35,
+      cy - radius * 0.35,
+      radius * 0.2,
+      cx,
+      cy,
+      radius * 1.15,
+    );
+    shade.addColorStop(0, 'rgba(0,0,0,0)');
+    shade.addColorStop(1, 'rgba(0,0,10,0.55)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+    ctx.restore();
+    if (id === 'saturn') {
+      // Front arc of the rings, over the disc.
+      ctx.strokeStyle = 'rgba(226, 208, 172, 0.95)';
+      ctx.lineWidth = 11;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 116, 34, -0.32, Math.PI * 0.08, Math.PI * 0.92);
+      ctx.stroke();
+    }
+    texture.needsUpdate = true;
+  };
+  image.src =
+    id === 'earth'
+      ? `${import.meta.env.BASE_URL}textures/earth-day.jpg`
+      : `${import.meta.env.BASE_URL}textures/planets/${info.texture}`;
+  return sprite;
 }
 
-// Asteroids: heliocentric positions between Mars and Jupiter, re-projected
-// around whichever body is centred.
+function ensureLabel(id: BodyId): void {
+  if (!bodyLabels || miniLabels.has(id)) return;
+  const label = document.createElement('button');
+  label.type = 'button';
+  label.className = 'body-label';
+  label.textContent = bodyById(id).name;
+  label.addEventListener('click', () => switchBody(id));
+  bodyLabels.append(label);
+  miniLabels.set(id, label);
+}
+
+function ensureDistantBody(id: BodyId): THREE.Sprite {
+  const existing = distantBodies.get(id);
+  if (existing) return existing;
+  const sprite = makeDistantSprite(id);
+  systemGroup.add(sprite);
+  distantBodies.set(id, sprite);
+  ensureLabel(id);
+  return sprite;
+}
+
+// Earth seen from the Moon is the one local exception besides the Moon
+// companion in Earth view: a real nearby globe in the Moon's sky.
+const localEarth = new THREE.Mesh(
+  new THREE.SphereGeometry(0.2, 48, 32),
+  new THREE.MeshBasicMaterial({ map: dayTexture, color: 0xd8e4f2 }),
+);
+localEarth.position.set(1.5, 0.85, -4.0);
+localEarth.visible = false;
+scene.add(localEarth);
+
+// Asteroid belt as distant points on the sky sphere.
 const ASTEROIDS = Array.from({ length: 2600 }, () => {
   const au = 2.06 + Math.random() * 1.21;
   const lon = Math.random() * Math.PI * 2;
@@ -957,9 +1028,10 @@ const asteroidBelt = new THREE.Points(
   beltGeometry,
   new THREE.PointsMaterial({
     color: 0xcbb59a,
-    size: 0.03,
+    size: 1.6,
+    sizeAttenuation: false,
     transparent: true,
-    opacity: 0.6,
+    opacity: 0.55,
     depthWrite: false,
   }),
 );
@@ -969,38 +1041,42 @@ function layoutSystem(): void {
   const now = new Date();
   const showSystem = systemToggle?.checked ?? true;
   systemGroup.visible = showSystem;
+  localEarth.visible = showSystem && currentBody === 'moon';
+  if (currentBody === 'moon') ensureLabel('earth');
   for (const body of BODIES) {
-    // The Earth-view Moon companion already covers the Moon from Earth.
-    const skip =
+    // Local pair: Moon companion covers Earth view, localEarth covers Moon
+    // view. Everything else is distant imagery, from every viewpoint.
+    const local =
       body.id === currentBody ||
-      (currentBody === 'earth' && body.id === 'moon');
+      (currentBody === 'earth' && body.id === 'moon') ||
+      (currentBody === 'moon' && body.id === 'earth');
     const label = miniLabels.get(body.id);
-    if (skip) {
-      const existing = miniBodies.get(body.id);
+    if (local) {
+      const existing = distantBodies.get(body.id);
       if (existing) existing.visible = false;
-      if (label) label.hidden = true;
+      if (label && !(currentBody === 'moon' && body.id === 'earth')) {
+        label.hidden = true;
+      }
       continue;
     }
-    const group = ensureMiniBody(body.id);
-    if (!group.parent) systemGroup.add(group);
-    const pos = relativeDisplayPosition(currentBody, body.id, now);
-    group.position.set(pos.x, pos.y, pos.z);
-    group.scale.setScalar(miniRadius(body.id, currentBody));
-    group.visible = showSystem;
+    const sprite = ensureDistantBody(body.id);
+    const dir = distantDirection(currentBody, body.id, now);
+    sprite.position.set(dir.x * SKY_RADIUS, dir.y * SKY_RADIUS, dir.z * SKY_RADIUS);
+    sprite.visible = showSystem;
   }
-  // Re-project the belt around the centred body.
+  // Belt directions from the centred body, on the sky sphere.
   const centre = heliocentricPosition(currentBody, now);
   const positions = beltGeometry.attributes.position;
   ASTEROIDS.forEach((asteroid, i) => {
     const dx = asteroid.x - centre.x;
+    const dy = asteroid.y;
     const dz = asteroid.z - centre.z;
-    const au = Math.hypot(dx, dz);
-    const scaled = displayDistance(au);
+    const length = Math.hypot(dx, dy, dz) || 1;
     positions.setXYZ(
       i,
-      (dx / au) * scaled,
-      asteroid.y * 1.6,
-      (dz / au) * scaled,
+      (dx / length) * SKY_RADIUS,
+      (dy / length) * SKY_RADIUS,
+      (dz / length) * SKY_RADIUS,
     );
   });
   positions.needsUpdate = true;
@@ -1009,33 +1085,34 @@ function layoutSystem(): void {
 function updateBodyLabels(): void {
   const showSystem = systemToggle?.checked ?? true;
   for (const [id, label] of miniLabels) {
-    const group = miniBodies.get(id);
-    if (!showSystem || !group || id === currentBody) {
+    const isLocalEarth = currentBody === 'moon' && id === 'earth';
+    const target = isLocalEarth ? localEarth : distantBodies.get(id);
+    if (!showSystem || !target || id === currentBody) {
       label.hidden = true;
       continue;
     }
-    const toBody = group.position.clone().sub(camera.position);
+    const world = isLocalEarth
+      ? localEarth.position.clone()
+      : target.position.clone().add(camera.position);
+    const toBody = world.clone().sub(camera.position);
     const direction = toBody.clone().normalize();
     const closest = camera.position
       .clone()
       .add(direction.multiplyScalar(-camera.position.dot(direction)));
     const occluded =
       closest.length() < 1.06 && camera.position.length() < toBody.length();
-    const projected = group.position.clone().project(camera);
+    const projected = world.clone().project(camera);
     if (projected.z > 1) {
-      // Behind the camera: flip so the edge marker points the right way.
       projected.x = -projected.x;
       projected.y = -projected.y;
     }
     const onScreen = Math.abs(projected.x) < 0.97 && Math.abs(projected.y) < 0.94;
     label.hidden = false;
     label.classList.toggle('edge', !onScreen || occluded);
-    if (!label.hidden) {
-      const x = clamp(projected.x, -0.93, 0.93);
-      const y = clamp(projected.y, -0.88, 0.9);
-      label.style.left = `${((x + 1) / 2) * window.innerWidth}px`;
-      label.style.top = `${((1 - y) / 2) * window.innerHeight}px`;
-    }
+    const x = clamp(projected.x, -0.93, 0.93);
+    const y = clamp(projected.y, -0.88, 0.9);
+    label.style.left = `${((x + 1) / 2) * window.innerWidth}px`;
+    label.style.top = `${((1 - y) / 2) * window.innerHeight}px`;
   }
 }
 
@@ -1283,6 +1360,7 @@ function animate(): void {
     if (mesh) mesh.rotation.y += dt * bodyById(currentBody).rotationSpeed;
   }
   if (currentBody === 'earth') updateMoonCompanion(now);
+  systemGroup.position.copy(camera.position);
   updateMoonLabel();
   updateBodyLabels();
 

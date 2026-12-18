@@ -111,3 +111,55 @@ export function miniRadius(id: BodyId, current?: BodyId): number {
       return 0.04;
   }
 }
+
+/**
+ * Unit direction toward a distant body. Distant bodies are sky imagery,
+ * not objects in the local scene: only their direction matters, so zooming
+ * around the centred body can never approach or pass them. The Moon rides
+ * beside Earth when both are distant.
+ */
+export function distantDirection(
+  current: BodyId,
+  other: BodyId,
+  date: Date,
+): Vec3Like {
+  const from = heliocentricPosition(current, date);
+  const to = heliocentricPosition(other, date);
+  let dx = to.x - from.x;
+  let dz = to.z - from.z;
+  if (other === 'moon' && current !== 'earth') {
+    // Nudge the Moon off Earth's exact direction so both labels show.
+    dx += 0.012;
+    dz += 0.02;
+  }
+  const length = Math.hypot(dx, dz) || 1;
+  const lift = ((other.charCodeAt(0) * 7 + other.length * 13) % 5 - 2) * 0.035;
+  const y = lift;
+  const norm = Math.hypot(dx / length, y, dz / length);
+  return { x: dx / length / norm, y: y / norm, z: dz / length / norm };
+}
+
+/** Apparent size of a distant body image, in scene units on the sky sphere. */
+export function distantScale(id: BodyId): number {
+  switch (id) {
+    case 'sun':
+      return 2.4;
+    case 'jupiter':
+      return 0.95;
+    case 'saturn':
+      return 1.15;
+    case 'uranus':
+    case 'neptune':
+      return 0.55;
+    case 'venus':
+      return 0.5;
+    case 'earth':
+      return 0.45;
+    case 'mars':
+      return 0.38;
+    case 'moon':
+      return 0.3;
+    default:
+      return 0.34;
+  }
+}

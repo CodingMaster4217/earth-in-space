@@ -58,3 +58,21 @@ describe('display placement', () => {
     expect(miniRadius('earth', 'moon')).toBeGreaterThan(miniRadius('earth'));
   });
 });
+
+import { distantDirection, distantScale } from '../src/system';
+
+describe('distant sky imagery', () => {
+  it('gives unit directions from any viewpoint', () => {
+    for (const current of ['earth', 'moon', 'saturn', 'sun'] as const) {
+      for (const other of ['jupiter', 'mars', 'neptune'] as const) {
+        const dir = distantDirection(current, other, date);
+        expect(Math.hypot(dir.x, dir.y, dir.z)).toBeCloseTo(1, 5);
+      }
+    }
+  });
+
+  it('keeps Jupiter the largest distant planet image', () => {
+    expect(distantScale('jupiter')).toBeGreaterThan(distantScale('mars'));
+    expect(distantScale('sun')).toBeGreaterThan(distantScale('jupiter'));
+  });
+});
