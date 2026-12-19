@@ -760,7 +760,8 @@ function setBodySun(id: BodyId): void {
       .set(cameraDir.x, cameraDir.y, cameraDir.z)
       .applyAxisAngle(
         new THREE.Vector3(0, 1, 0),
-        waxing ? -phaseAngle : phaseAngle,
+        // Waxing: Sun to the west (lit right side); waning: lit left.
+        waxing ? phaseAngle : -phaseAngle,
       );
     bodySun.y = Math.sin(declination);
     bodySun.normalize();
@@ -1221,8 +1222,11 @@ function layoutSystem(): void {
     } else if (body.id === 'sun') {
       // The Sun image must sit where the light actually comes from:
       // the real Sun direction at Earth/Moon, the presentation sun elsewhere.
+      // The Sun image must sit exactly where each body's light comes from:
+      // the real Sun at Earth, the phase-matched sun at the Moon (so the
+      // Moon's lit side points straight at it), presentation sun elsewhere.
       const raw =
-        currentBody === 'earth' || currentBody === 'moon'
+        currentBody === 'earth'
           ? sunDirection(now)
           : { x: bodySun.x, y: bodySun.y, z: bodySun.z };
       const horizontal = Math.hypot(raw.x, raw.z) || 1;
@@ -1598,8 +1602,11 @@ function animate(): void {
   // Real-time Sun: the terminator tracks the actual current time.
   const now = simNow();
   if (currentBody === 'earth') {
+    // Level ring: Earth's light comes in level with the Sun image on the
+    // ring, so the lit side points straight at it.
     const sun = sunDirection(now);
-    sunUniform.value.set(sun.x, sun.y, sun.z);
+    const horizontal = Math.hypot(sun.x, sun.z) || 1;
+    sunUniform.value.set(sun.x / horizontal, 0, sun.z / horizontal);
   } else {
     sunUniform.value.copy(bodySun);
   }
