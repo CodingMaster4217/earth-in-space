@@ -859,7 +859,11 @@ let moonSpriteTexture: THREE.CanvasTexture | null = null;
 let moonSpriteImage: HTMLImageElement | null = null;
 
 /** Redraw the Moon image with tonight's phase shadow. */
+let lastMoonIllumination = -1;
 function redrawMoonPhase(now: Date): void {
+  const illumination = moonPhase(now).illumination;
+  if (Math.abs(illumination - lastMoonIllumination) < 0.01) return;
+  lastMoonIllumination = illumination;
   const canvas = moonSpriteCanvas;
   const image = moonSpriteImage;
   if (!canvas || !image || !image.complete || image.naturalWidth === 0) return;
@@ -1029,7 +1033,11 @@ const localEarth = (() => {
   return sprite;
 })();
 
+let lastEarthIllumination = -1;
 function redrawEarthPhase(now: Date): void {
+  const earthIllumination = 1 - moonPhase(now).illumination;
+  if (Math.abs(earthIllumination - lastEarthIllumination) < 0.01) return;
+  lastEarthIllumination = earthIllumination;
   const canvas = earthSpriteCanvas;
   const image = earthSpriteImage;
   if (!canvas || !image || !image.complete || image.naturalWidth === 0) return;
@@ -1566,7 +1574,6 @@ function updateStatus(now: Date): void {
 let previousTime = performance.now();
 let statusTimer = 0;
 let hoverTimer = 0;
-let layoutTimer = 0;
 
 function animate(): void {
   requestAnimationFrame(animate);
@@ -1635,9 +1642,8 @@ function animate(): void {
     updateStatus(now);
   }
   // At speed, planet directions and the Moon's phase move visibly.
-  layoutTimer += dt;
-  if (speedDaysPerSecond > 1 / 86_400 && layoutTimer > 0.2) {
-    layoutTimer = 0;
+  if (speedDaysPerSecond > 1 / 86_400) {
+    // Every frame, so planets glide instead of teleporting between updates.
     if (currentBody === 'moon') setBodySun('moon');
     layoutSystem();
   }
