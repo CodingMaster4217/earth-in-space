@@ -66,7 +66,7 @@ export function relativeDisplayPosition(
   ) {
     // The Earth-view Moon companion handles earth->moon; this is moon->earth,
     // hand-placed so Earth hangs prominently in the Moon's sky.
-    return { x: 1.5, y: 0.85, z: -4.0 };
+    return { x: 1.5, y: 0, z: -4.0 };
   }
   const from = heliocentricPosition(current, date);
   const to = heliocentricPosition(other, date);
@@ -133,8 +133,8 @@ export function distantDirection(
     dz += 0.02;
   }
   const length = Math.hypot(dx, dz) || 1;
-  const lift = ((other.charCodeAt(0) * 7 + other.length * 13) % 5 - 2) * 0.035;
-  const y = lift;
+  // Level ring: Sun, planets, and belt all share one plane (y = 0).
+  const y = 0;
   const norm = Math.hypot(dx / length, y, dz / length);
   return { x: dx / length / norm, y: y / norm, z: dz / length / norm };
 }

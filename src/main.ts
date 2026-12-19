@@ -721,7 +721,7 @@ function moonDirection(now: Date): THREE.Vector3 {
     new THREE.Vector3(0, 1, 0),
     phase.elongation,
   );
-  direction.y += Math.sin(phase.elongation * 2) * 0.08;
+  direction.y = 0;
   return direction.normalize();
 }
 
@@ -748,11 +748,9 @@ const NO_ATMOSPHERE: BodyId[] = [
  */
 const bodySun = new THREE.Vector3(1, 0, 0);
 function setBodySun(id: BodyId): void {
-  // Match the real Sun's seasonal height: in December it sits south of the
-  // equator (declination about -23 degrees), so light comes from below on
-  // Earth and the Moon. Other planets use the same declination so every
-  // body aims at the Sun the same way.
-  const declination = Math.asin(sunDirection(simNow()).y);
+  // Level ring: the Sun and every planet share one plane, so the light
+  // comes in level (declination 0) for every body, matching Earth/Moon.
+  const declination = 0;
   if (id === 'moon') {
     const phase = moonPhase(simNow());
     const cameraDir = latLonToVec3(HOME.lat, HOME.lon, 1);
@@ -1026,7 +1024,7 @@ const localEarth = (() => {
     new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }),
   );
   sprite.scale.setScalar(0.85);
-  sprite.position.set(1.5, 0.85, -4.0);
+  sprite.position.set(1.5, 0, -4.0);
   return sprite;
 })();
 
@@ -1067,7 +1065,7 @@ const ASTEROIDS = Array.from({ length: 2600 }, () => {
   const lon = Math.random() * Math.PI * 2;
   return {
     x: au * Math.cos(lon),
-    y: (Math.random() - 0.5) * 0.16 * au,
+    y: (Math.random() - 0.5) * 0.02 * au,
     z: -au * Math.sin(lon),
   };
 });
@@ -1116,10 +1114,83 @@ const ecliptic = (() => {
 })();
 void ecliptic;
 
+// White orbit path for the body you're standing on, with an arrowhead
+// showing its direction of travel around the Sun.
+const orbitPath = (() => {
+  const points: THREE.Vector3[] = [];
+  for (let i = 0; i <= 160; i++) {
+    const angle = (i / 160) * Math.PI * 2;
+    points.push(
+      new THREE.Vector3(
+        Math.cos(angle) * SKY_RADIUS,
+        0,
+        -Math.sin(angle) * SKY_RADIUS,
+      ),
+    );
+  }
+  const line = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(points),
+    new THREE.LineBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    }),
+  );
+  systemGroup.add(line);
+  return line;
+})();
+
+const orbitArrow = (() => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(56, 32);
+    ctx.lineTo(14, 12);
+    ctx.lineTo(24, 32);
+    ctx.lineTo(14, 52);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }),
+  );
+  sprite.scale.setScalar(2.2);
+  systemGroup.add(sprite);
+  return sprite;
+})();
+
+let orbitTangent = new THREE.Vector3(0, 0, -1);
+
+function updateOrbitPath(now: Date, showSystem: boolean): void {
+  const show = showSystem && currentBody !== 'sun';
+  orbitPath.visible = show;
+  orbitArrow.visible = show;
+  if (!show) return;
+  const centre = heliocentricPosition(
+    currentBody === 'moon' ? 'earth' : currentBody,
+    now,
+  );
+  const angle = Math.atan2(-centre.z, centre.x);
+  orbitArrow.position.set(
+    Math.cos(angle) * SKY_RADIUS,
+    0,
+    -Math.sin(angle) * SKY_RADIUS,
+  );
+  // Direction of travel: tangent to the orbit, prograde.
+  orbitTangent.set(-Math.sin(angle), 0, -Math.cos(angle));
+}
+
 function layoutSystem(): void {
   const now = simNow();
   const showSystem = systemToggle?.checked ?? true;
   systemGroup.visible = showSystem;
+  updateOrbitPath(now, showSystem);
   localEarth.visible = showSystem && currentBody === 'moon';
   if (currentBody === 'moon') {
     ensureLabel('earth');
@@ -1150,11 +1221,16 @@ function layoutSystem(): void {
     } else if (body.id === 'sun') {
       // The Sun image must sit where the light actually comes from:
       // the real Sun direction at Earth/Moon, the presentation sun elsewhere.
-      const dir =
+      const raw =
         currentBody === 'earth' || currentBody === 'moon'
           ? sunDirection(now)
           : { x: bodySun.x, y: bodySun.y, z: bodySun.z };
-      sprite.position.set(dir.x * SKY_RADIUS, dir.y * SKY_RADIUS, dir.z * SKY_RADIUS);
+      const horizontal = Math.hypot(raw.x, raw.z) || 1;
+      sprite.position.set(
+        (raw.x / horizontal) * SKY_RADIUS,
+        0,
+        (raw.z / horizontal) * SKY_RADIUS,
+      );
       sprite.scale.setScalar(distantScale(body.id));
     } else {
       const dir = distantDirection(currentBody, body.id, now);
@@ -1235,6 +1311,23 @@ function updateBodyLabels(): void {
         (localEarth.material as THREE.SpriteMaterial).rotation =
           shadowAngle - (earthWaxing ? Math.PI : 0);
       }
+    }
+  }
+  if (orbitArrow.visible) {
+    const arrowScreen = orbitArrow.position
+      .clone()
+      .add(camera.position)
+      .project(camera);
+    const aheadScreen = orbitArrow.position
+      .clone()
+      .add(orbitTangent.clone().multiplyScalar(6))
+      .add(camera.position)
+      .project(camera);
+    if (arrowScreen.z < 1 && aheadScreen.z < 1) {
+      (orbitArrow.material as THREE.SpriteMaterial).rotation = Math.atan2(
+        aheadScreen.y - arrowScreen.y,
+        aheadScreen.x - arrowScreen.x,
+      );
     }
   }
   // Rotate the Moon image so its dark side faces away from the Sun.
